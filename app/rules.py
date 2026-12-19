@@ -42,6 +42,8 @@ def decide(
                 valid_statuses["pending"] = s
             elif s == "solved":
                 valid_statuses["solved"] = s
+            elif s == "closed":
+                valid_statuses["closed"] = s
     elif isinstance(valid_statuses_list, dict):
         valid_statuses.update(valid_statuses_list)
 
@@ -156,7 +158,7 @@ def decide(
                 deferred_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
 
                 rejected_actions.append({"type": "reply", "ticket_id": tid, "text": "Your missing item request was not approved and remains open."})
-                rejected_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("escalate", "open")})
+                rejected_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("open", "open")})
 
                 actions.append(
                     {
@@ -209,7 +211,7 @@ def decide(
                 deferred_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
 
                 rejected_actions.append({"type": "reply", "ticket_id": tid, "text": "Your spoiled item request was not approved and remains open."})
-                rejected_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("escalate", "open")})
+                rejected_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("open", "open")})
 
                 actions.append(
                     {
@@ -282,7 +284,7 @@ def decide(
             deferred_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
 
             rejected_actions.append({"type": "reply", "ticket_id": tid, "text": "Your request was not approved and remains open."})
-            rejected_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("escalate", "open")})
+            rejected_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("open", "open")})
 
             actions.append(
                 {
@@ -290,7 +292,7 @@ def decide(
                     "channel": approval_rule["channel"],
                     "subject": tid,
                     "amount": 0,
-                    "reason": f"Approval required for {intent} request",
+                    "reason": f"Approval required for {intent.replace('_', ' ')} request",
                     "deferred_actions": deferred_actions,
                     "rejected_actions": rejected_actions,
                     "record_stat": None,
@@ -303,43 +305,50 @@ def decide(
                 "record_stat": None,
                 "actions": actions,
             }
-
-        # No approval needed, execute action immediately
+        # No approval needed, execute directly
         if intent == "skip" and sid and eff_week:
             actions.append({"type": "subscription_skip", "subscription_id": sid, "week": eff_week})
             record_stat = {"kind": "skip", "delivery_day": delivery_day, "week": eff_week}
+            rules_applied.append("R1")
         elif intent == "pause" and sid and until_week:
             actions.append({"type": "subscription_pause", "subscription_id": sid, "until_week": until_week})
             record_stat = {"kind": "pause", "delivery_day": delivery_day, "week": until_week}
+            rules_applied.append("R1")
         elif intent == "cancel" and sid:
             actions.append({"type": "subscription_cancel", "subscription_id": sid})
             record_stat = {"kind": "cancel", "delivery_day": delivery_day, "week": eff_week}
+            rules_applied.append("R1")
         elif intent == "meal_swap" and sid and new_meal:
             actions.append({"type": "subscription_swap", "subscription_id": sid, "meal": new_meal})
             record_stat = {"kind": "swap", "delivery_day": delivery_day, "week": eff_week}
+            rules_applied.append("R1")
         elif intent == "address_change" and oid and new_address:
             actions.append({"type": "update_address", "order_id": oid, "address": new_address})
+            record_stat = {"kind": "address", "delivery_day": delivery_day, "week": eff_week}
+            rules_applied.append("R1")
 
         reply_text = f"Your {intent.replace('_', ' ')} request has been processed.\n\n{reply_style.get('signature','')}"
         actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
         actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
-
         return {
             "deliver_status": "handled",
             "summary": f"Processed {intent} request",
-            "rules_applied": ["R1"],
+            "rules_applied": rules_applied,
             "record_stat": record_stat,
             "actions": actions,
         }
 
-    # Step 6 - General / unmatched customer inquiry (R8)
-    reply_text = f"Thank you for contacting us. We will get back to you shortly.\n\n{reply_style.get('signature','')}"
+    # Step 6 - General / unmatched customer inquiry
+    reply_text = (
+        "Thank you for contacting us. We have received your message and will get back to you shortly.\n\n"
+        + reply_style.get("signature", "")
+    )
     actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
     actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
     return {
         "deliver_status": "handled",
-        "summary": "General inquiry reply",
-        "rules_applied": ["R8"],
+        "summary": "General customer inquiry handled",
+        "rules_applied": [],
         "record_stat": None,
         "actions": actions,
     }
@@ -350,32 +359,22 @@ def decide_schedule(*, event: Dict[str, Any], stats: Dict[str, Any], mold: Dict[
     params = mold.get("params") or {}
     timezone = mold.get("timezone") or params.get("timezone", {}).get("value") or "UTC"
     cutoffs_map = (params.get("cutoffs") or {}).get("value") or {}
-    virtual_now = mold.get("virtual_now")
-    if not virtual_now:
-        # fallback to current UTC isoformat string if missing
-        from datetime import datetime, timezone as dt_timezone
-        virtual_now = datetime.now(dt_timezone.utc).isoformat()
-
-    if "kitchen_file_packing_report" in app_tool_names and event.get("kind") == "schedule.packing_report":
-        week = event.get("payload", {}).get("week")
-        if not week:
-            from datetime import datetime
-            from dateutil import parser
-            dt_virtual_now = parser.isoparse(virtual_now)
-            local_dt = localize_iso(dt_virtual_now, timezone)
-            week = shift_iso_week(iso_week_of(local_dt), -1)
+    if "kitchen_file_packing_report" in app_tool_names:
+        payload = event.get("payload") or {}
+        virtual_now = event.get("virtual_now")
+        week = payload.get("week") or shift_iso_week(iso_week_of(localize_iso(virtual_now, timezone)), -1)
         summary = format_packing_report_summary(stats=stats, cutoffs_map=cutoffs_map)
         actions = [{"type": "file_packing_report", "week": week, "summary": summary}]
         return {
             "deliver_status": "handled",
-            "summary": f"Filed packing report for week {week}",
-            "rules_applied": ["R7"],
+            "summary": f"Packing report filed for week {week}",
+            "rules_applied": [],
             "record_stat": None,
             "actions": actions,
         }
     return {
         "deliver_status": "handled",
-        "summary": "No schedule action taken",
+        "summary": "No packing report tool available",
         "rules_applied": [],
         "record_stat": None,
         "actions": [],
