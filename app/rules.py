@@ -305,41 +305,40 @@ def decide(
                 "record_stat": None,
                 "actions": actions,
             }
-
         # No approval needed, execute immediately
         if intent == "skip" and sid and eff_week:
             actions.append({"type": "subscription_skip", "subscription_id": sid, "week": eff_week})
             record_stat = {"kind": "skip", "delivery_day": delivery_day, "week": eff_week}
+            rules_applied.append("R1")
         elif intent == "pause" and sid and until_week:
             actions.append({"type": "subscription_pause", "subscription_id": sid, "until_week": until_week})
             record_stat = {"kind": "pause", "delivery_day": delivery_day, "week": until_week}
+            rules_applied.append("R1")
         elif intent == "cancel" and sid:
             actions.append({"type": "subscription_cancel", "subscription_id": sid})
             record_stat = {"kind": "cancel", "delivery_day": delivery_day, "week": eff_week}
+            rules_applied.append("R1")
         elif intent == "meal_swap" and sid and new_meal:
             actions.append({"type": "subscription_swap", "subscription_id": sid, "meal": new_meal})
             record_stat = {"kind": "swap", "delivery_day": delivery_day, "week": eff_week}
+            rules_applied.append("R1")
         elif intent == "address_change" and oid and new_address:
             actions.append({"type": "update_address", "order_id": oid, "address": new_address})
+            rules_applied.append("R1")
 
-        reply_text = f"Your {intent.replace('_', ' ')} request has been processed.\n\n{reply_style.get('signature','')}"
+        reply_text = f"Your request has been processed.\n\n{reply_style.get('signature','')}"
         actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
         actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
-        deliver_status = "handled"
-
         return {
-            "deliver_status": deliver_status,
+            "deliver_status": "handled",
             "summary": f"Processed {intent} request",
-            "rules_applied": ["R1"],
+            "rules_applied": rules_applied,
             "record_stat": record_stat,
             "actions": actions,
         }
 
-    # Step 6 - General / unmatched customer inquiry
-    reply_text = (
-        "Thank you for contacting us. We have received your message and will get back to you shortly.\n\n"
-        + reply_style.get("signature", "")
-    )
+    # Step 6 - General / unmatched customer inquiry (R8)
+    reply_text = f"Thank you for contacting us. We will get back to you shortly.\n\n{reply_style.get('signature','')}"
     actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
     actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
     return {
@@ -354,24 +353,22 @@ def decide(
 def decide_schedule(*, event: Dict[str, Any], stats: Dict[str, Any], mold: Dict[str, Any]) -> Dict[str, Any]:
     app_tool_names = mold.get("app_tool_names") or (mold.get("world_tools") or {}).get("app_tool_names") or []
     params = mold.get("params") or {}
-    reply_style = mold.get("reply_style") or {}
     timezone = mold.get("timezone") or params.get("timezone", {}).get("value") or "UTC"
     cutoffs_map = (params.get("cutoffs") or {}).get("value") or {}
+    virtual_now = event.get("virtual_now")
     payload = event.get("payload") or {}
 
     if "kitchen_file_packing_report" in app_tool_names:
-        virtual_now = event.get("virtual_now")
         week = payload.get("week")
         if not week:
             week = shift_iso_week(iso_week_of(localize_iso(virtual_now, timezone)), -1)
         summary = format_packing_report_summary(stats=stats, cutoffs_map=cutoffs_map)
-        actions = [{"type": "file_packing_report", "week": week, "summary": summary}]
         return {
             "deliver_status": "handled",
-            "summary": f"Filed packing report for {week}",
-            "rules_applied": ["R7"],
+            "summary": "Filed packing report",
+            "rules_applied": [],
             "record_stat": None,
-            "actions": actions,
+            "actions": [{"type": "file_packing_report", "week": week, "summary": summary}],
         }
     return {
         "deliver_status": "handled",
