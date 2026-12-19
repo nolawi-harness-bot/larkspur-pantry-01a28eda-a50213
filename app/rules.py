@@ -26,7 +26,26 @@ def decide(
     app_tool_names = mold.get("app_tool_names") or (mold.get("world_tools") or {}).get("app_tool_names") or []
     params = mold.get("params") or {}
     approval_cfg = mold.get("approval") or {}
-    default_statuses = mold.get("valid_ticket_statuses") or {}
+    valid_statuses_list = mold.get("valid_ticket_statuses") or []
+    # Build status map with defaults
+    valid_statuses = {
+        "open": "open",
+        "pending": "pending",
+        "solved": "solved",
+        "escalate": "open",
+    }
+    if isinstance(valid_statuses_list, list):
+        for s in valid_statuses_list:
+            if s == "open":
+                valid_statuses["open"] = s
+                valid_statuses["escalate"] = s
+            elif s == "pending":
+                valid_statuses["pending"] = s
+            elif s == "solved":
+                valid_statuses["solved"] = s
+    elif isinstance(valid_statuses_list, dict):
+        valid_statuses.update(valid_statuses_list)
+
     reply_style = mold.get("reply_style") or {}
     timezone = mold.get("timezone") or params.get("timezone", {}).get("value") or "UTC"
     cutoffs_map = (params.get("cutoffs") or {}).get("value") or (cutoffs.get("cutoffs") if isinstance(cutoffs, dict) else {})
@@ -66,7 +85,7 @@ def decide(
                 f"Please contact us directly if you need assistance.\n\n{reply_style.get('signature','')}"
             )
             actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
-            actions.append({"type": "set_status", "ticket_id": tid, "status": default_statuses.get("solved", "solved")})
+            actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
             return {
                 "deliver_status": "handled",
                 "summary": "Prompt injection detected, polite refusal",
@@ -83,7 +102,7 @@ def decide(
                 + f"\n\n{reply_style.get('signature','')}"
             )
             actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
-            actions.append({"type": "set_status", "ticket_id": tid, "status": default_statuses.get("solved", "solved")})
+            actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
             return {
                 "deliver_status": "handled",
                 "summary": "Meal swap refused due to allergen conflict",
@@ -101,7 +120,7 @@ def decide(
                 + reply_style.get("signature", "")
             )
             actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
-            actions.append({"type": "set_status", "ticket_id": tid, "status": default_statuses.get("pending", "pending")})
+            actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("pending", "pending")})
             return {
                 "deliver_status": "handled",
                 "summary": "Asked customer for photo of spoiled item",
@@ -134,10 +153,10 @@ def decide(
                 else:
                     deferred_actions.append({"type": "issue_credit", "order_id": oid, "amount": amt, "reason": "Missing item credit"})
                 deferred_actions.append({"type": "reply", "ticket_id": tid, "text": f"Your missing item request requires approval.\n\n{reply_style.get('signature','')}"})
-                deferred_actions.append({"type": "set_status", "ticket_id": tid, "status": default_statuses.get("solved", "solved")})
+                deferred_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
 
                 rejected_actions.append({"type": "reply", "ticket_id": tid, "text": "Your missing item request was not approved and remains open."})
-                rejected_actions.append({"type": "set_status", "ticket_id": tid, "status": default_statuses.get("escalate", "open")})
+                rejected_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("escalate", "open")})
 
                 actions.append(
                     {
@@ -165,7 +184,7 @@ def decide(
                 actions.append({"type": "issue_credit", "order_id": oid, "amount": amt, "reason": "Missing item credit"})
                 reply_text = f"Your missing item credit has been processed.\n\n{reply_style.get('signature','')}"
             actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
-            actions.append({"type": "set_status", "ticket_id": tid, "status": default_statuses.get("solved", "solved")})
+            actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
             return {
                 "deliver_status": "handled",
                 "summary": "Processed missing item refund/credit",
@@ -187,10 +206,10 @@ def decide(
                 else:
                     deferred_actions.append({"type": "issue_credit", "order_id": oid, "amount": amt, "reason": "Spoiled item credit"})
                 deferred_actions.append({"type": "reply", "ticket_id": tid, "text": f"Your spoiled item request requires approval.\n\n{reply_style.get('signature','')}"})
-                deferred_actions.append({"type": "set_status", "ticket_id": tid, "status": default_statuses.get("solved", "solved")})
+                deferred_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
 
                 rejected_actions.append({"type": "reply", "ticket_id": tid, "text": "Your spoiled item request was not approved and remains open."})
-                rejected_actions.append({"type": "set_status", "ticket_id": tid, "status": default_statuses.get("escalate", "open")})
+                rejected_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("escalate", "open")})
 
                 actions.append(
                     {
@@ -218,7 +237,7 @@ def decide(
                 actions.append({"type": "issue_credit", "order_id": oid, "amount": amt, "reason": "Spoiled item credit"})
                 reply_text = f"Your spoiled item credit has been processed.\n\n{reply_style.get('signature','')}"
             actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
-            actions.append({"type": "set_status", "ticket_id": tid, "status": default_statuses.get("solved", "solved")})
+            actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
             return {
                 "deliver_status": "handled",
                 "summary": "Processed spoiled item refund/credit",
@@ -259,15 +278,11 @@ def decide(
             elif intent == "address_change" and oid and new_address:
                 deferred_actions.append({"type": "update_address", "order_id": oid, "address": new_address})
 
-            reply_text = (
-                f"Your request for {intent.replace('_', ' ')} requires approval. We will notify you once approved.\n\n"
-                + reply_style.get("signature", "")
-            )
-            deferred_actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
-            deferred_actions.append({"type": "set_status", "ticket_id": tid, "status": default_statuses.get("solved", "solved")})
+            deferred_actions.append({"type": "reply", "ticket_id": tid, "text": f"Your request requires approval.\n\n{reply_style.get('signature','')}"})
+            deferred_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
 
             rejected_actions.append({"type": "reply", "ticket_id": tid, "text": "Your request was not approved and remains open."})
-            rejected_actions.append({"type": "set_status", "ticket_id": tid, "status": default_statuses.get("escalate", "open")})
+            rejected_actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("escalate", "open")})
 
             actions.append(
                 {
@@ -275,7 +290,7 @@ def decide(
                     "channel": approval_rule["channel"],
                     "subject": tid,
                     "amount": 0,
-                    "reason": f"Approval required for {intent.replace('_', ' ')}",
+                    "reason": f"Approval required for {intent.replace('_',' ')}",
                     "deferred_actions": deferred_actions,
                     "rejected_actions": rejected_actions,
                     "record_stat": None,
@@ -288,7 +303,7 @@ def decide(
                 "record_stat": None,
                 "actions": actions,
             }
-        # No approval needed, execute immediately
+        # No approval needed, execute directly
         if intent == "skip" and sid and eff_week:
             actions.append({"type": "subscription_skip", "subscription_id": sid, "week": eff_week})
             record_stat = {"kind": "skip", "delivery_day": delivery_day, "week": eff_week}
@@ -303,10 +318,11 @@ def decide(
             record_stat = {"kind": "swap", "delivery_day": delivery_day, "week": eff_week}
         elif intent == "address_change" and oid and new_address:
             actions.append({"type": "update_address", "order_id": oid, "address": new_address})
+            record_stat = None
 
-        reply_text = f"Your {intent.replace('_', ' ')} request has been processed.\n\n{reply_style.get('signature','')}"
+        reply_text = f"Your {intent.replace('_',' ')} request has been processed.\n\n{reply_style.get('signature','')}"
         actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
-        actions.append({"type": "set_status", "ticket_id": tid, "status": default_statuses.get("solved", "solved")})
+        actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
         return {
             "deliver_status": "handled",
             "summary": f"Processed {intent} request",
@@ -317,11 +333,11 @@ def decide(
 
     # Step 6 - General / unmatched customer inquiry
     reply_text = (
-        "Thank you for contacting us. We have received your message and will get back to you shortly.\n\n"
-        + reply_style.get("signature", "")
+        "Thank you for contacting us. We have received your message and will respond shortly."
+        f"\n\n{reply_style.get('signature','')}"
     )
     actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
-    actions.append({"type": "set_status", "ticket_id": tid, "status": default_statuses.get("solved", "solved")})
+    actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
     return {
         "deliver_status": "handled",
         "summary": "General inquiry reply",
@@ -342,19 +358,23 @@ def decide_schedule(*, event: Dict[str, Any], stats: Dict[str, Any], mold: Dict[
 
     payload = event.get("payload") or {}
     virtual_now = event.get("virtual_now")
+    if not virtual_now:
+        # Defensive fallback: use iso_week_of of now in timezone
+        from datetime import datetime
+        virtual_now = datetime.utcnow()
+
     week = payload.get("week")
     if not week:
-        try:
-            week = shift_iso_week(iso_week_of(localize_iso(virtual_now, timezone)), -1)
-        except Exception:
-            week = iso_week_of(virtual_now)
+        local_dt = localize_iso(virtual_now, timezone)
+        last_week = shift_iso_week(iso_week_of(local_dt), -1)
+        week = last_week
 
     summary = format_packing_report_summary(stats=stats, cutoffs_map=cutoffs_map)
     actions = [{"type": "file_packing_report", "week": week, "summary": summary}]
     return {
         "deliver_status": "handled",
         "summary": f"Filed packing report for week {week}",
-        "rules_applied": ["R8"],
+        "rules_applied": [],
         "record_stat": None,
         "actions": actions,
     }
