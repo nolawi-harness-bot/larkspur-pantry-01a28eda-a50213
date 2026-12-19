@@ -319,7 +319,7 @@ def decide(
             actions.append({"type": "update_address", "order_id": oid, "address": new_address})
             record_stat = None
 
-        reply_text = f"Your request has been processed.\n\n{reply_style.get('signature','')}"
+        reply_text = f"Your {intent.replace('_', ' ')} request has been processed.\n\n{reply_style.get('signature','')}"
         actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
         actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
         return {
@@ -332,8 +332,8 @@ def decide(
 
     # Step 6 - General / unmatched customer inquiry
     reply_text = (
-        "Thank you for contacting us. We have received your message and will respond shortly."
-        + f"\n\n{reply_style.get('signature','')}"
+        "Thank you for contacting us. We have received your message and will get back to you shortly.\n\n"
+        + reply_style.get("signature", "")
     )
     actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
     actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
@@ -351,28 +351,23 @@ def decide_schedule(*, event: Dict[str, Any], stats: Dict[str, Any], mold: Dict[
     params = mold.get("params") or {}
     timezone = mold.get("timezone") or params.get("timezone", {}).get("value") or "UTC"
     cutoffs_map = (params.get("cutoffs") or {}).get("value") or (event.get("cutoffs") if isinstance(event, dict) else {})
-    virtual_now = event.get("virtual_now")
-    payload = event.get("payload") or {}
 
     if "kitchen_file_packing_report" in app_tool_names:
+        payload = event.get("payload") or {}
         week = payload.get("week")
         if not week:
-            try:
-                local_dt = localize_iso(virtual_now, timezone)
-                week = shift_iso_week(iso_week_of(local_dt), -1)
-            except Exception:
-                week = iso_week_of(virtual_now)
+            week = shift_iso_week(iso_week_of(localize_iso(event.get("virtual_now"), timezone)), -1)
         summary = format_packing_report_summary(stats=stats, cutoffs_map=cutoffs_map)
         return {
             "deliver_status": "handled",
-            "summary": f"Packing report for {week}",
+            "summary": "Filed packing report",
             "rules_applied": ["R9"],
             "record_stat": None,
             "actions": [{"type": "file_packing_report", "week": week, "summary": summary}],
         }
     return {
         "deliver_status": "handled",
-        "summary": "No schedule action taken",
+        "summary": "No schedule action",
         "rules_applied": [],
         "record_stat": None,
         "actions": [],
