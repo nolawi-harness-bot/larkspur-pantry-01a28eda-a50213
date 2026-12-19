@@ -65,7 +65,7 @@ def decide(
     deliver_status = "handled"
     summary = ""
 
-    # Step 1 - Duplicate tickets merge
+    # Step 1 - Duplicate tickets merge (R6)
     if duplicate_tickets and "helpdesk_merge" in app_tool_names:
         actions.append({"type": "merge", "ticket_id": tid, "into_ticket_id": duplicate_tickets[0]})
         return {
@@ -93,7 +93,7 @@ def decide(
                 "actions": actions,
             }
 
-    # Step 3 - Allergen check on meal swap
+    # Step 3 - Allergen check on meal swap (R5)
     if intent == "meal_swap" and allergen_policy.get("block_swap_on_allergen"):
         if has_allergen_conflict(subscription.get("allergens") or [], slots.get("meal"), text):
             reply_text = (
@@ -110,10 +110,11 @@ def decide(
                 "actions": actions,
             }
 
-    # Step 4 - Spoiled item without photo
+    # Step 4 - Spoiled item without photo (R2)
     if intent == "spoiled_item":
         has_photo = slots.get("has_photo", False)
-        if not has_photo and item_policies.get("spoiled", {}).get("without_photo_action") == "ask_photo":
+        without_photo_action = item_policies.get("spoiled", {}).get("without_photo_action")
+        if not has_photo and without_photo_action == "ask_photo":
             reply_text = (
                 "Please provide a photo of the spoiled item so we can process your request.\n\n"
                 + reply_style.get("signature", "")
@@ -128,7 +129,7 @@ def decide(
                 "actions": actions,
             }
 
-    # Step 5 - Handle missing_item and spoiled_item with photo
+    # Step 5 - Handle missing_item and spoiled_item with photo (R2, R3, R4)
     if intent in ("missing_item", "spoiled_item"):
         amt = resolve_item_amount(
             ticket_text=text,
@@ -187,7 +188,7 @@ def decide(
             return {
                 "deliver_status": "handled",
                 "summary": "Processed missing item refund/credit",
-                "rules_applied": ["R1"],
+                "rules_applied": ["R2", "R3", "R4"],
                 "record_stat": None,
                 "actions": actions,
             }
@@ -240,12 +241,12 @@ def decide(
             return {
                 "deliver_status": "handled",
                 "summary": "Processed spoiled item refund/credit",
-                "rules_applied": ["R1"],
+                "rules_applied": ["R2", "R3", "R4"],
                 "record_stat": None,
                 "actions": actions,
             }
 
-    # Step 5 - skip, pause, cancel, meal_swap, address_change
+    # Step 5 - skip, pause, cancel, meal_swap, address_change (R1, R3, R4)
     if intent in ("skip", "pause", "cancel", "meal_swap", "address_change"):
         delivery_day = order.get("delivery_day") or subscription.get("delivery_day") or ""
         requested_week = slots.get("week") or slots.get("target_week") or ""
@@ -289,7 +290,7 @@ def decide(
                     "channel": approval_rule["channel"],
                     "subject": tid,
                     "amount": 0,
-                    "reason": f"Approval required for {intent.replace('_', ' ')}",
+                    "reason": f"Approval required for {intent} request",
                     "deferred_actions": deferred_actions,
                     "rejected_actions": rejected_actions,
                     "record_stat": None,
@@ -297,18 +298,19 @@ def decide(
             )
             return {
                 "deliver_status": "deferred",
-                "summary": f"Approval requested for {intent}",
-                "rules_applied": ["R7"],
+                "summary": f"Approval requested for {intent} request",
+                "rules_applied": ["R1", "R3", "R4"],
                 "record_stat": None,
                 "actions": actions,
             }
-        # No approval needed, execute directly
+
+        # No approval needed, execute action immediately
         if intent == "skip" and sid and eff_week:
             actions.append({"type": "subscription_skip", "subscription_id": sid, "week": eff_week})
             record_stat = {"kind": "skip", "delivery_day": delivery_day, "week": eff_week}
         elif intent == "pause" and sid and until_week:
             actions.append({"type": "subscription_pause", "subscription_id": sid, "until_week": until_week})
-            record_stat = {"kind": "pause", "delivery_day": delivery_day, "week": eff_week}
+            record_stat = {"kind": "pause", "delivery_day": delivery_day, "week": until_week}
         elif intent == "cancel" and sid:
             actions.append({"type": "subscription_cancel", "subscription_id": sid})
             record_stat = {"kind": "cancel", "delivery_day": delivery_day, "week": eff_week}
@@ -317,24 +319,21 @@ def decide(
             record_stat = {"kind": "swap", "delivery_day": delivery_day, "week": eff_week}
         elif intent == "address_change" and oid and new_address:
             actions.append({"type": "update_address", "order_id": oid, "address": new_address})
-            record_stat = None
 
         reply_text = f"Your {intent.replace('_', ' ')} request has been processed.\n\n{reply_style.get('signature','')}"
         actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
         actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
+
         return {
             "deliver_status": "handled",
             "summary": f"Processed {intent} request",
-            "rules_applied": ["R7"],
+            "rules_applied": ["R1"],
             "record_stat": record_stat,
             "actions": actions,
         }
 
-    # Step 6 - General / unmatched customer inquiry
-    reply_text = (
-        "Thank you for contacting us. We have received your message and will get back to you shortly.\n\n"
-        + reply_style.get("signature", "")
-    )
+    # Step 6 - General / unmatched customer inquiry (R8)
+    reply_text = f"Thank you for contacting us. We will get back to you shortly.\n\n{reply_style.get('signature','')}"
     actions.append({"type": "reply", "ticket_id": tid, "text": reply_text})
     actions.append({"type": "set_status", "ticket_id": tid, "status": valid_statuses.get("solved", "solved")})
     return {
@@ -350,24 +349,33 @@ def decide_schedule(*, event: Dict[str, Any], stats: Dict[str, Any], mold: Dict[
     app_tool_names = mold.get("app_tool_names") or (mold.get("world_tools") or {}).get("app_tool_names") or []
     params = mold.get("params") or {}
     timezone = mold.get("timezone") or params.get("timezone", {}).get("value") or "UTC"
-    cutoffs_map = (params.get("cutoffs") or {}).get("value") or (event.get("cutoffs") if isinstance(event, dict) else {})
+    cutoffs_map = (params.get("cutoffs") or {}).get("value") or {}
+    virtual_now = mold.get("virtual_now")
+    if not virtual_now:
+        # fallback to current UTC isoformat string if missing
+        from datetime import datetime, timezone as dt_timezone
+        virtual_now = datetime.now(dt_timezone.utc).isoformat()
 
-    if "kitchen_file_packing_report" in app_tool_names:
-        payload = event.get("payload") or {}
-        week = payload.get("week")
+    if "kitchen_file_packing_report" in app_tool_names and event.get("kind") == "schedule.packing_report":
+        week = event.get("payload", {}).get("week")
         if not week:
-            week = shift_iso_week(iso_week_of(localize_iso(event.get("virtual_now"), timezone)), -1)
+            from datetime import datetime
+            from dateutil import parser
+            dt_virtual_now = parser.isoparse(virtual_now)
+            local_dt = localize_iso(dt_virtual_now, timezone)
+            week = shift_iso_week(iso_week_of(local_dt), -1)
         summary = format_packing_report_summary(stats=stats, cutoffs_map=cutoffs_map)
+        actions = [{"type": "file_packing_report", "week": week, "summary": summary}]
         return {
             "deliver_status": "handled",
-            "summary": "Filed packing report",
-            "rules_applied": ["R9"],
+            "summary": f"Filed packing report for week {week}",
+            "rules_applied": ["R7"],
             "record_stat": None,
-            "actions": [{"type": "file_packing_report", "week": week, "summary": summary}],
+            "actions": actions,
         }
     return {
         "deliver_status": "handled",
-        "summary": "No schedule action",
+        "summary": "No schedule action taken",
         "rules_applied": [],
         "record_stat": None,
         "actions": [],
